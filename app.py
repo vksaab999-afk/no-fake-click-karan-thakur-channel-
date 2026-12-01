@@ -3,7 +3,7 @@ import os
 import time
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
@@ -36,7 +36,6 @@ META_CAPI_ACCESS_TOKEN = os.getenv("META_CAPI_ACCESS_TOKEN", "").strip()
 META_TEST_EVENT_CODE = os.getenv("META_TEST_EVENT_CODE", "").strip()
 MONGO_URI = os.getenv("MONGO_URI", "").strip()
 WEBHOOK_URL = os.getenv("WEBHOOK_URL", "").strip()
-# If MINI_APP_URL is not set, defaults to {WEBHOOK_URL}/miniapp
 MINI_APP_URL = os.getenv("MINI_APP_URL", "").strip()
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -46,6 +45,7 @@ mongo_client = MongoClient(MONGO_URI) if MONGO_URI else None
 db = mongo_client["karan_thakur_vip"] if mongo_client else None
 clicks_col = db["clicks"] if db is not None else None
 events_col = db["events"] if db is not None else None
+settings_col = db["settings"] if db is not None else None
 
 ptb_app: Application | None = None
 
@@ -56,6 +56,24 @@ def resolve_miniapp_url() -> str:
     if WEBHOOK_URL:
         return f"{WEBHOOK_URL.rstrip('/')}/miniapp"
     return ""
+
+
+def get_auto_approve() -> bool:
+    if settings_col is None:
+        return False
+    doc = settings_col.find_one({"_id": "bot_config"})
+    return bool(doc.get("auto_approve", False)) if doc else False
+
+
+def set_auto_approve(enabled: bool) -> bool:
+    val = bool(enabled)
+    if settings_col is not None:
+        settings_col.update_one(
+            {"_id": "bot_config"},
+            {"$set": {"auto_approve": val, "updated_at": datetime.now(timezone.utc)}},
+            upsert=True,
+        )
+    return val
 
 
 def sha256_norm(val: str | None) -> str | None:
@@ -72,7 +90,7 @@ async def send_meta_subscribe_capi(
     tg_user_id: int | None = None,
     username: str | None = None,
 ):
-    """Fires Meta CAPI Subscribe ONLY after a real channel join is confirmed."""
+    """Fires Meta CAPI Subscribe ONLY after a real channel join/request is confirmed."""
     if clicks_col is None:
         return {"ok": False, "reason": "db_not_configured"}
 
@@ -184,12 +202,11 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not user or not update.message:
         return
 
-    # Admin gets direct Mini App launch button
     if ADMIN_IDS and user.id in ADMIN_IDS:
         kb = miniapp_keyboard()
         if kb:
             await update.message.reply_text(
-                "⚡ *Karan Thakur VIP Control Center*\nTap below to launch your live Mini App dashboard.",
+                "⚡ *Karan Thakur VIP Control Center*\nTap below to open your Mini App & Auto-Approve switch.",
                 parse_mode="Markdown",
                 reply_markup=kb,
             )
@@ -234,7 +251,7 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         btn = InlineKeyboardMarkup([[InlineKeyboardButton("🚀 Join VIP Channel", url=invite_link)]])
         await update.message.reply_text(
             f"Welcome *{user.first_name or 'Member'}*!\n\n"
-            "Tap below to join the VIP channel. Your access is verified automatically.",
+            "Tap below to join the VIP channel.",
             parse_mode="Markdown",
             reply_markup=btn,
         )
@@ -243,7 +260,6 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def cmd_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Opens the Mini App dashboard instead of dumping raw text stats."""
     user = update.effective_user
     if not user or not update.message:
         return
@@ -258,7 +274,33 @@ async def cmd_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     await update.message.reply_text(
-        "📊 *Live Funnel & CAPI Mini App*",
+        "📊 *Live Funnel & Auto-Approve Mini App*",
+        parse_mode="Markdown",
+        reply_markup=kb,
+    )
+
+
+async def cmd_autoapprove(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    if not user or not update.message:
+        return
+
+    if ADMIN_IDS and user.id not in ADMIN_IDS:
+        await update.message.reply_text("Unauthorized.")
+        return
+
+    arg = (context.args[0].strip().lower() if context.args else "")
+    if arg in ("on", "true", "1", "enable"):
+        state = set_auto_approve(True)
+    elif arg in ("off", "false", "0", "disable"):
+        state = set_auto_approve(False)
+    else:
+        state = set_auto_approve(not get_auto_approve())
+
+    kb = miniapp_keyboard()
+    status_txt = "ON (Auto-Approving Requests)" if state else "OFF (Manual Approval)"
+    await update.message.reply_text(
+        f"⚙️ Join Request Auto-Approve is now *{status_txt}*.",
         parse_mode="Markdown",
         reply_markup=kb,
     )
@@ -296,14 +338,33 @@ async def on_chat_member_update(update: Update, context: ContextTypes.DEFAULT_TY
 
 
 async def on_join_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Fires immediately when a user submits a Join Request in the channel."""
     req = update.chat_join_request
     if not req or req.chat.id != CHANNEL_ID or clicks_col is None:
         return
 
     tg_user = req.from_user
-    await context.bot.approve_chat_join_request(chat_id=CHANNEL_ID, user_id=tg_user.id)
 
-    doc = clicks_col.find_one({"tg_user_id": tg_user.id}, sort=[("bot_started_at", -1)])
+    # Only approve if admin turned Auto-Approve ON in Mini App / /autoapprove
+    if get_auto_approve():
+        try:
+            await context.bot.approve_chat_join_request(chat_id=CHANNEL_ID, user_id=tg_user.id)
+        except Exception:
+            pass
+
+    existing_user_doc = clicks_col.find_one({"tg_user_id": tg_user.id, "capi_sent": True})
+    if existing_user_doc:
+        return
+
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=15)
+    doc = clicks_col.find_one(
+        {
+            "joined": False,
+            "updated_at": {"$gte": cutoff},
+        },
+        sort=[("updated_at", -1)],
+    )
+
     if not doc:
         doc = {
             "click_id": f"req_{tg_user.id}_{int(time.time())}",
@@ -311,6 +372,17 @@ async def on_join_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "created_at": datetime.now(timezone.utc),
         }
         clicks_col.insert_one(doc)
+
+    clicks_col.update_one(
+        {"_id": doc["_id"]},
+        {
+            "$set": {
+                "tg_user_id": tg_user.id,
+                "tg_username": tg_user.username or "",
+                "tg_first_name": tg_user.first_name or "",
+            }
+        },
+    )
 
     await send_meta_subscribe_capi(doc=doc, tg_user_id=tg_user.id, username=tg_user.username)
 
@@ -322,6 +394,7 @@ async def lifespan(app: FastAPI):
         ptb_app = Application.builder().token(BOT_TOKEN).build()
         ptb_app.add_handler(CommandHandler("start", cmd_start))
         ptb_app.add_handler(CommandHandler("stats", cmd_stats))
+        ptb_app.add_handler(CommandHandler("autoapprove", cmd_autoapprove))
         ptb_app.add_handler(ChatMemberHandler(on_chat_member_update, ChatMemberHandler.CHAT_MEMBER))
         ptb_app.add_handler(ChatJoinRequestHandler(on_join_request))
 
@@ -364,6 +437,10 @@ class ClickPayload(BaseModel):
     user_agent: str | None = ""
 
 
+class AutoApprovePayload(BaseModel):
+    enabled: bool
+
+
 @app.post("/tg-webhook")
 async def tg_webhook(request: Request):
     if not ptb_app:
@@ -376,7 +453,6 @@ async def tg_webhook(request: Request):
 
 @app.post("/api/track-click")
 async def track_click(payload: ClickPayload, request: Request):
-    """Stores click metadata only. Never fires Meta conversion before real channel join."""
     ua = (payload.user_agent or request.headers.get("user-agent") or "").lower()
     bot_signatures = ("facebookexternalhit", "facebot", "bot", "crawler", "spider", "headless")
     if any(sig in ua for sig in bot_signatures):
@@ -421,8 +497,10 @@ async def track_click(payload: ClickPayload, request: Request):
 
 @app.get("/api/stats")
 async def api_stats():
+    auto_approve = get_auto_approve()
     if clicks_col is None:
         return {
+            "auto_approve": auto_approve,
             "total_clicks": 0,
             "bot_starts": 0,
             "real_joins": 0,
@@ -463,6 +541,7 @@ async def api_stats():
         recent.append(item)
 
     return {
+        "auto_approve": auto_approve,
         "total_clicks": total_clicks,
         "bot_starts": bot_starts,
         "real_joins": real_joins,
@@ -470,6 +549,12 @@ async def api_stats():
         "join_rate": join_rate,
         "recent": recent,
     }
+
+
+@app.post("/api/auto-approve")
+async def api_set_auto_approve(payload: AutoApprovePayload):
+    state = set_auto_approve(payload.enabled)
+    return {"ok": True, "auto_approve": state}
 
 
 @app.get("/miniapp", response_class=HTMLResponse)
