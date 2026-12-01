@@ -9,7 +9,6 @@
     :root {
       --bg: #07090e;
       --panel: #101622;
-      --panel-2: rgba(255, 255, 255, 0.035);
       --border: rgba(255, 209, 102, 0.18);
       --gold: #ffd166;
       --gold-dim: rgba(255, 209, 102, 0.14);
@@ -43,7 +42,7 @@
       border: 1px solid var(--border);
       border-radius: 18px;
       padding: 14px;
-      margin-bottom: 14px;
+      margin-bottom: 12px;
     }
 
     .brand-row {
@@ -82,6 +81,76 @@
       font-size: 12px;
       font-weight: 700;
       cursor: pointer;
+    }
+
+    .control-card {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: var(--panel);
+      border: 1px solid rgba(255, 209, 102, 0.25);
+      border-radius: 16px;
+      padding: 12px 14px;
+      margin-bottom: 12px;
+      gap: 12px;
+    }
+
+    .ctrl-title {
+      font-size: 13px;
+      font-weight: 800;
+      color: #f8fafc;
+    }
+
+    .ctrl-sub {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 50px;
+      height: 28px;
+      flex-shrink: 0;
+    }
+
+    .switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+
+    .slider {
+      position: absolute;
+      cursor: pointer;
+      inset: 0;
+      background-color: rgba(148, 163, 184, 0.28);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      transition: 0.25s;
+      border-radius: 999px;
+    }
+
+    .slider:before {
+      position: absolute;
+      content: "";
+      height: 20px;
+      width: 20px;
+      left: 3px;
+      bottom: 3px;
+      background-color: #ffffff;
+      transition: 0.25s;
+      border-radius: 50%;
+    }
+
+    input:checked + .slider {
+      background-color: rgba(52, 211, 153, 0.35);
+      border-color: var(--green);
+    }
+
+    input:checked + .slider:before {
+      transform: translateX(22px);
+      background-color: var(--green);
     }
 
     .kpi-grid {
@@ -264,6 +333,17 @@
     <button class="btn-sync" onclick="fetchStats()">Sync</button>
   </div>
 
+  <div class="control-card">
+    <div>
+      <div class="ctrl-title">Join Request Auto-Approve</div>
+      <div class="ctrl-sub" id="autoApproveSub">OFF • Requests stay pending until manual approval</div>
+    </div>
+    <label class="switch">
+      <input type="checkbox" id="autoApproveToggle" onchange="toggleAutoApprove(this.checked)" />
+      <span class="slider"></span>
+    </label>
+  </div>
+
   <div class="kpi-grid">
     <div class="kpi">
       <div class="kpi-label">Tracked Clicks</div>
@@ -316,10 +396,35 @@
       tg.expand();
     }
 
+    function renderAutoApproveUI(enabled) {
+      const toggle = document.getElementById("autoApproveToggle");
+      const sub = document.getElementById("autoApproveSub");
+      toggle.checked = Boolean(enabled);
+      sub.textContent = enabled
+        ? "ON • Channel join requests are approved automatically"
+        : "OFF • Requests stay pending until manual approval";
+    }
+
+    async function toggleAutoApprove(enabled) {
+      try {
+        const res = await fetch(`${window.location.origin}/api/auto-approve`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled: Boolean(enabled) })
+        });
+        const data = await res.json();
+        renderAutoApproveUI(Boolean(data.auto_approve));
+      } catch (e) {
+        fetchStats();
+      }
+    }
+
     async function fetchStats() {
       try {
         const res = await fetch(`${window.location.origin}/api/stats`, { cache: "no-store" });
         const data = await res.json();
+
+        renderAutoApproveUI(Boolean(data.auto_approve));
 
         const clicks = Number(data.total_clicks || 0);
         const starts = Number(data.bot_starts || 0);
