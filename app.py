@@ -496,11 +496,33 @@ async def track_click(payload: ClickPayload, request: Request):
 
 
 @app.get("/api/stats")
-async def api_stats():
+async def api_stats(date: str | None = None):
     auto_approve = get_auto_approve()
+    ist = timezone(timedelta(hours=5, minutes=30))
+
+    selected_date_str = ""
+    date_filter: dict = {}
+
+    if date:
+        try:
+            parsed_day = datetime.strptime(date.strip(), "%Y-%m-%d").date()
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD.")
+
+        selected_date_str = parsed_day.isoformat()
+        start_ist = datetime(parsed_day.year, parsed_day.month, parsed_day.day, 0, 0, 0, tzinfo=ist)
+        end_ist = start_ist + timedelta(days=1)
+        date_filter = {
+            "created_at": {
+                "$gte": start_ist.astimezone(timezone.utc),
+                "$lt": end_ist.astimezone(timezone.utc),
+            }
+        }
+
     if clicks_col is None:
         return {
             "auto_approve": auto_approve,
+            "selected_date": selected_date_str,
             "total_clicks": 0,
             "bot_starts": 0,
             "real_joins": 0,
@@ -509,15 +531,15 @@ async def api_stats():
             "recent": [],
         }
 
-    total_clicks = clicks_col.count_documents({})
-    bot_starts = clicks_col.count_documents({"bot_started": True})
-    real_joins = clicks_col.count_documents({"joined": True})
-    capi_sent = clicks_col.count_documents({"capi_sent": True})
+    total_clicks = clicks_col.count_documents(date_filter)
+    bot_starts = clicks_col.count_documents({**date_filter, "bot_started": True})
+    real_joins = clicks_col.count_documents({**date_filter, "joined": True})
+    capi_sent = clicks_col.count_documents({**date_filter, "capi_sent": True})
     join_rate = round((real_joins / total_clicks) * 100, 1) if total_clicks > 0 else 0.0
 
     cursor = (
         clicks_col.find(
-            {},
+            date_filter,
             {
                 "_id": 0,
                 "click_id": 1,
@@ -536,12 +558,18 @@ async def api_stats():
     recent = []
     for item in cursor:
         dt = item.get("created_at")
-        item["time_label"] = dt.strftime("%d %b • %H:%M") if isinstance(dt, datetime) else ""
+        if isinstance(dt, datetime):
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            item["time_label"] = dt.astimezone(ist).strftime("%d %b • %I:%M %p")
+        else:
+            item["time_label"] = ""
         item.pop("created_at", None)
         recent.append(item)
 
     return {
         "auto_approve": auto_approve,
+        "selected_date": selected_date_str,
         "total_clicks": total_clicks,
         "bot_starts": bot_starts,
         "real_joins": real_joins,
