@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 from pymongo import MongoClient
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update, WebAppInfo
@@ -564,6 +564,13 @@ async def serve_miniapp():
     return HTMLResponse(MINIAPP_FILE.read_text(encoding="utf-8"))
 
 
+@app.get("/")
+@app.head("/")
+async def root_keepalive():
+    return {"status": "alive", "service": "karan-thakur-vip"}
+
+
 @app.get("/health")
+@app.head("/health")
 async def health():
-    return {"status": "ok"}
+    return Response(status_code=200, content="OK", media_type="text/plain")
