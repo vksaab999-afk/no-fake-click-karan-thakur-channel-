@@ -107,6 +107,67 @@
       margin-top: 2px;
     }
 
+    .date-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: var(--panel);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 16px;
+      padding: 10px 12px;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+    }
+
+    .date-input-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 1;
+      min-width: 170px;
+    }
+
+    .date-label {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--gold);
+    }
+
+    .date-input {
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 209, 102, 0.35);
+      color: #ffffff;
+      border-radius: 10px;
+      padding: 7px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      color-scheme: dark;
+      width: 100%;
+    }
+
+    .date-actions {
+      display: flex;
+      gap: 6px;
+    }
+
+    .chip-btn {
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: #e2e8f0;
+      padding: 7px 10px;
+      border-radius: 10px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .chip-btn.active {
+      background: var(--gold-dim);
+      border-color: rgba(255, 209, 102, 0.55);
+      color: var(--gold);
+    }
+
     .switch {
       position: relative;
       display: inline-block;
@@ -327,10 +388,26 @@
       />
       <div>
         <div class="app-title">KARAN THAKUR VIP</div>
-        <div class="app-sub">Real Channel Joins • Meta CAPI Live</div>
+        <div class="app-sub" id="scopeLabel">All Time • Real Channel Joins</div>
       </div>
     </div>
     <button class="btn-sync" onclick="fetchStats()">Sync</button>
+  </div>
+
+  <div class="date-bar">
+    <div class="date-input-wrap">
+      <span class="date-label">Date:</span>
+      <input
+        type="date"
+        id="datePicker"
+        class="date-input"
+        onchange="onDatePicked(this.value)"
+      />
+    </div>
+    <div class="date-actions">
+      <button class="chip-btn" id="btnToday" onclick="setTodayDate()">Today</button>
+      <button class="chip-btn active" id="btnAll" onclick="setAllDates()">All</button>
+    </div>
   </div>
 
   <div class="control-card">
@@ -348,7 +425,7 @@
     <div class="kpi">
       <div class="kpi-label">Tracked Clicks</div>
       <div class="kpi-num c-gold" id="mClicks">0</div>
-      <div class="kpi-foot">Bot/crawler filtered</div>
+      <div class="kpi-foot" id="fClicks">Bot/crawler filtered</div>
     </div>
 
     <div class="kpi">
@@ -384,7 +461,7 @@
     </div>
   </div>
 
-  <div class="sec-title">Recent Funnel Activity</div>
+  <div class="sec-title" id="feedHeading">Recent Funnel Activity</div>
   <div class="feed-list" id="feedList">
     <div class="feed-item"><span class="feed-sub">Loading live data...</span></div>
   </div>
@@ -394,6 +471,47 @@
     if (tg) {
       tg.ready();
       tg.expand();
+    }
+
+    let activeDate = ""; // "" means All Time, "YYYY-MM-DD" means specific date
+
+    function getISTDateString(offsetDays = 0) {
+      const now = new Date(Date.now() + (5.5 * 60 + offsetDays * 1440) * 60000);
+      return now.toISOString().slice(0, 10);
+    }
+
+    function updateDateButtons() {
+      const todayStr = getISTDateString(0);
+      const isAll = !activeDate;
+      const isToday = activeDate === todayStr;
+
+      document.getElementById("btnAll").classList.toggle("active", isAll);
+      document.getElementById("btnToday").classList.toggle("active", isToday);
+      document.getElementById("datePicker").value = activeDate || "";
+      document.getElementById("scopeLabel").textContent = activeDate
+        ? `Date: ${activeDate} • Real Channel Joins`
+        : "All Time • Real Channel Joins";
+      document.getElementById("feedHeading").textContent = activeDate
+        ? `Activity on ${activeDate}`
+        : "Recent Funnel Activity";
+    }
+
+    function onDatePicked(val) {
+      activeDate = val || "";
+      updateDateButtons();
+      fetchStats();
+    }
+
+    function setTodayDate() {
+      activeDate = getISTDateString(0);
+      updateDateButtons();
+      fetchStats();
+    }
+
+    function setAllDates() {
+      activeDate = "";
+      updateDateButtons();
+      fetchStats();
     }
 
     function renderAutoApproveUI(enabled) {
@@ -421,7 +539,8 @@
 
     async function fetchStats() {
       try {
-        const res = await fetch(`${window.location.origin}/api/stats`, { cache: "no-store" });
+        const query = activeDate ? `?date=${encodeURIComponent(activeDate)}` : "";
+        const res = await fetch(`${window.location.origin}/api/stats${query}`, { cache: "no-store" });
         const data = await res.json();
 
         renderAutoApproveUI(Boolean(data.auto_approve));
@@ -443,7 +562,7 @@
         const list = document.getElementById("feedList");
         const items = data.recent || [];
         if (!items.length) {
-          list.innerHTML = `<div class="feed-item"><span class="feed-sub">No activity recorded yet.</span></div>`;
+          list.innerHTML = `<div class="feed-item"><span class="feed-sub">${activeDate ? `No activity on ${activeDate}.` : "No activity recorded yet."}</span></div>`;
           return;
         }
 
@@ -470,6 +589,7 @@
       }
     }
 
+    updateDateButtons();
     fetchStats();
   </script>
 </body>
