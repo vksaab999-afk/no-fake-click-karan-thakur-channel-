@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate, max-age=0" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
   <title>Karan Thakur VIP — Analytics Mini App</title>
@@ -391,7 +391,7 @@
       />
       <div>
         <div class="app-title">KARAN THAKUR VIP</div>
-        <div class="app-sub" id="scopeLabel">All Time • Live Auto-Sync (5s)</div>
+        <div class="app-sub" id="scopeLabel">All Time • Real-Time Live Sync</div>
       </div>
     </div>
     <button class="btn-sync" id="btnSync" onclick="fetchStats(true)">Sync</button>
@@ -459,8 +459,8 @@
       <div class="bar-fill" id="mBar"></div>
     </div>
     <div class="funnel-legend">
-      <span>Auto-updates every 5s</span>
-      <span id="mLastSync">Updating...</span>
+      <span>Live auto-sync every 2.5s</span>
+      <span id="mLastSync">Connecting...</span>
     </div>
   </div>
 
@@ -472,8 +472,11 @@
   <script>
     const tg = window.Telegram && window.Telegram.WebApp;
     if (tg) {
-      tg.ready();
-      tg.expand();
+      try {
+        tg.ready();
+        tg.expand();
+        tg.onEvent("viewportChanged", () => fetchStats(false));
+      } catch (e) {}
     }
 
     let activeDate = ""; // "" means All Time, "YYYY-MM-DD" means specific date
@@ -493,8 +496,8 @@
       document.getElementById("btnToday").classList.toggle("active", isToday);
       document.getElementById("datePicker").value = activeDate || "";
       document.getElementById("scopeLabel").textContent = activeDate
-        ? `Date: ${activeDate} • Live Auto-Sync (5s)`
-        : "All Time • Live Auto-Sync (5s)";
+        ? `Date: ${activeDate} • Real-Time Live Sync`
+        : "All Time • Real-Time Live Sync";
       document.getElementById("feedHeading").textContent = activeDate
         ? `Activity on ${activeDate}`
         : "Recent Funnel Activity";
@@ -529,9 +532,14 @@
 
     async function toggleAutoApprove(enabled) {
       try {
-        const res = await fetch(`${window.location.origin}/api/auto-approve`, {
+        const res = await fetch(`${window.location.origin}/api/auto-approve?_ts=${Date.now()}`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          cache: "no-store",
+          headers: {
+            "Content-Type": "application/json",
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Pragma": "no-cache"
+          },
           body: JSON.stringify({ enabled: Boolean(enabled) })
         });
         const data = await res.json();
@@ -552,14 +560,19 @@
         const params = new URLSearchParams();
         if (activeDate) params.set("date", activeDate);
         params.set("_ts", String(Date.now()));
+        params.set("_r", Math.random().toString(36).slice(2, 8));
 
         const res = await fetch(`${window.location.origin}/api/stats?${params.toString()}`, {
+          method: "GET",
           cache: "no-store",
+          credentials: "omit",
           headers: {
-            "Cache-Control": "no-cache",
-            "Pragma": "no-cache"
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Pragma": "no-cache",
+            "Expires": "0"
           }
         });
+        if (!res.ok) throw new Error("Bad status");
         const data = await res.json();
 
         renderAutoApproveUI(Boolean(data.auto_approve));
@@ -616,13 +629,16 @@
       }
     });
 
+    window.addEventListener("pageshow", () => fetchStats(false));
+    window.addEventListener("focus", () => fetchStats(false));
+
     updateDateButtons();
     fetchStats(true);
     setInterval(() => {
       if (!document.hidden) {
         fetchStats(false);
       }
-    }, 5000);
+    }, 2500);
   </script>
 </body>
 </html>
