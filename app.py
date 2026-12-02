@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel
 from pymongo import MongoClient
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update, WebAppInfo
@@ -48,6 +48,12 @@ events_col = db["events"] if db is not None else None
 settings_col = db["settings"] if db is not None else None
 
 ptb_app: Application | None = None
+
+NO_CACHE_HEADERS = {
+    "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+    "Pragma": "no-cache",
+    "Expires": "0",
+}
 
 
 def resolve_miniapp_url() -> str:
@@ -345,7 +351,6 @@ async def on_join_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     tg_user = req.from_user
 
-    # Only approve if admin turned Auto-Approve ON in Mini App / /autoapprove
     if get_auto_approve():
         try:
             await context.bot.approve_chat_join_request(chat_id=CHANNEL_ID, user_id=tg_user.id)
@@ -520,16 +525,19 @@ async def api_stats(date: str | None = None):
         }
 
     if clicks_col is None:
-        return {
-            "auto_approve": auto_approve,
-            "selected_date": selected_date_str,
-            "total_clicks": 0,
-            "bot_starts": 0,
-            "real_joins": 0,
-            "capi_sent": 0,
-            "join_rate": 0.0,
-            "recent": [],
-        }
+        return JSONResponse(
+            content={
+                "auto_approve": auto_approve,
+                "selected_date": selected_date_str,
+                "total_clicks": 0,
+                "bot_starts": 0,
+                "real_joins": 0,
+                "capi_sent": 0,
+                "join_rate": 0.0,
+                "recent": [],
+            },
+            headers=NO_CACHE_HEADERS,
+        )
 
     total_clicks = clicks_col.count_documents(date_filter)
     bot_starts = clicks_col.count_documents({**date_filter, "bot_started": True})
@@ -567,29 +575,32 @@ async def api_stats(date: str | None = None):
         item.pop("created_at", None)
         recent.append(item)
 
-    return {
-        "auto_approve": auto_approve,
-        "selected_date": selected_date_str,
-        "total_clicks": total_clicks,
-        "bot_starts": bot_starts,
-        "real_joins": real_joins,
-        "capi_sent": capi_sent,
-        "join_rate": join_rate,
-        "recent": recent,
-    }
+    return JSONResponse(
+        content={
+            "auto_approve": auto_approve,
+            "selected_date": selected_date_str,
+            "total_clicks": total_clicks,
+            "bot_starts": bot_starts,
+            "real_joins": real_joins,
+            "capi_sent": capi_sent,
+            "join_rate": join_rate,
+            "recent": recent,
+        },
+        headers=NO_CACHE_HEADERS,
+    )
 
 
 @app.post("/api/auto-approve")
 async def api_set_auto_approve(payload: AutoApprovePayload):
     state = set_auto_approve(payload.enabled)
-    return {"ok": True, "auto_approve": state}
+    return JSONResponse(content={"ok": True, "auto_approve": state}, headers=NO_CACHE_HEADERS)
 
 
 @app.get("/miniapp", response_class=HTMLResponse)
 async def serve_miniapp():
     if not MINIAPP_FILE.exists():
-        return HTMLResponse("<h3>miniapp.html not found in repository</h3>", status_code=404)
-    return HTMLResponse(MINIAPP_FILE.read_text(encoding="utf-8"))
+        return HTMLResponse("<h3>miniapp.html not found in repository</h3>", status_code=404, headers=NO_CACHE_HEADERS)
+    return HTMLResponse(MINIAPP_FILE.read_text(encoding="utf-8"), headers=NO_CACHE_HEADERS)
 
 
 @app.get("/")
