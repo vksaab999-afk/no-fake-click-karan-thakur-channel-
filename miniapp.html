@@ -3,6 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
   <title>Karan Thakur VIP — Analytics Mini App</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
@@ -391,7 +394,7 @@
         <div class="app-sub" id="scopeLabel">All Time • Real Channel Joins</div>
       </div>
     </div>
-    <button class="btn-sync" onclick="fetchStats()">Sync</button>
+    <button class="btn-sync" id="btnSync" onclick="fetchStats()">Sync</button>
   </div>
 
   <div class="date-bar">
@@ -538,9 +541,22 @@
     }
 
     async function fetchStats() {
+      const syncBtn = document.getElementById("btnSync");
+      if (syncBtn) syncBtn.textContent = "Syncing...";
+      document.getElementById("mLastSync").textContent = "Syncing live...";
+
       try {
-        const query = activeDate ? `?date=${encodeURIComponent(activeDate)}` : "";
-        const res = await fetch(`${window.location.origin}/api/stats${query}`, { cache: "no-store" });
+        const params = new URLSearchParams();
+        if (activeDate) params.set("date", activeDate);
+        params.set("_ts", String(Date.now()));
+
+        const res = await fetch(`${window.location.origin}/api/stats?${params.toString()}`, {
+          cache: "no-store",
+          headers: {
+            "Cache-Control": "no-cache",
+            "Pragma": "no-cache"
+          }
+        });
         const data = await res.json();
 
         renderAutoApproveUI(Boolean(data.auto_approve));
@@ -557,7 +573,7 @@
         document.getElementById("mCapi").textContent = capi;
         document.getElementById("mRate").textContent = `${rate}%`;
         document.getElementById("mBar").style.width = `${Math.min(100, Math.max(0, rate))}%`;
-        document.getElementById("mLastSync").textContent = `Synced ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+        document.getElementById("mLastSync").textContent = `Synced ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
 
         const list = document.getElementById("feedList");
         const items = data.recent || [];
@@ -586,6 +602,9 @@
       } catch (e) {
         document.getElementById("feedList").innerHTML =
           `<div class="feed-item"><span class="feed-sub">Unable to reach /api/stats</span></div>`;
+        document.getElementById("mLastSync").textContent = "Sync failed";
+      } finally {
+        if (syncBtn) syncBtn.textContent = "Sync";
       }
     }
 
